@@ -25,6 +25,10 @@ struct Config: Codable {
     /// Log every suppression to stderr (→ the LaunchAgent log file).
     var logSuppressions: Bool
 
+    /// Log every press that passes just over the threshold — the data for
+    /// tuning `thresholdMs`.
+    var logNearMisses: Bool
+
     /// macOS virtual keycodes to leave completely untouched. Empty = debounce
     /// every key. Discover a keycode with `bbutterfly --watch`.
     var excludeKeycodes: [Int]
@@ -33,16 +37,18 @@ struct Config: Codable {
         thresholdMs: Double = 45,
         suppressPairedKeyUp: Bool = true,
         logSuppressions: Bool = true,
+        logNearMisses: Bool = true,
         excludeKeycodes: [Int] = []
     ) {
         self.thresholdMs = Config.clampThreshold(thresholdMs)
         self.suppressPairedKeyUp = suppressPairedKeyUp
         self.logSuppressions = logSuppressions
+        self.logNearMisses = logNearMisses
         self.excludeKeycodes = excludeKeycodes
     }
 
     enum CodingKeys: String, CodingKey {
-        case thresholdMs, suppressPairedKeyUp, logSuppressions, excludeKeycodes
+        case thresholdMs, suppressPairedKeyUp, logSuppressions, logNearMisses, excludeKeycodes
     }
 
     /// Tolerant decoder: any missing field falls back to its default, so a
@@ -60,6 +66,8 @@ struct Config: Codable {
             ?? defaults.suppressPairedKeyUp
         logSuppressions = try container.decodeIfPresent(Bool.self, forKey: .logSuppressions)
             ?? defaults.logSuppressions
+        logNearMisses = try container.decodeIfPresent(Bool.self, forKey: .logNearMisses)
+            ?? defaults.logNearMisses
         excludeKeycodes = try container.decodeIfPresent([Int].self, forKey: .excludeKeycodes)
             ?? defaults.excludeKeycodes
     }

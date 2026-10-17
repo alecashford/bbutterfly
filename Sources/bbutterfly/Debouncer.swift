@@ -9,12 +9,14 @@ import Foundation
 final class Debouncer {
     private var filter: ChatterFilter
     private var logSuppressions: Bool
+    private var logNearMisses: Bool
     private let watchOnly: Bool
     private var eventTap: CFMachPort?
 
     init(config: Config, watchOnly: Bool) {
         self.filter = ChatterFilter(config: config)
         self.logSuppressions = config.logSuppressions
+        self.logNearMisses = config.logNearMisses
         self.watchOnly = watchOnly
     }
 
@@ -53,6 +55,7 @@ final class Debouncer {
     func reload(config: Config) {
         filter.apply(config: config)
         logSuppressions = config.logSuppressions
+        logNearMisses = config.logNearMisses
         log("config reloaded — threshold \(config.thresholdMs) ms, "
           + "\(config.excludeKeycodes.count) key(s) excluded")
     }
@@ -64,7 +67,8 @@ final class Debouncer {
         // while it is being created. Re-enable it so the daemon self-heals.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap = eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
-            log("event tap was disabled by the system — re-enabled")
+            let reason = type == .tapDisabledByTimeout ? "timeout" : "user input"
+            log("event tap was disabled by the system (\(reason)) — re-enabled")
             return Unmanaged.passUnretained(event)
         }
 
@@ -79,18 +83,26 @@ final class Debouncer {
             return pass
         }
 
-        let now = DispatchTime.now().uptimeNanoseconds
+        let arrivalNs = DispatchTime.now().uptimeNanoseconds
+        let now = Self.keystrokeTimeNs(eventTimestamp: event.timestamp, arrivalNs: arrivalNs)
         switch type {
         case .keyDown:
             let repeating = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             switch filter.keyDown(keycode: keycode, isAutorepeat: repeating, nowNs: now) {
             case .pass:
                 return pass
+            case .passNearMiss(let intervalNs):
+                if logNearMisses {
+                    log(String(format: "near miss on keycode %d (Δ%.1f ms) — passed",
+                               Int(keycode), Double(intervalNs) / 1_000_000))
+                }
+                return pass
             case .suppressChatter(let intervalNs, let count):
                 if logSuppressions {
                     log(String(format:
-                        "suppressed chatter on keycode %d (Δ%.1f ms) — #%d for this key",
-                        Int(keycode), Double(intervalNs) / 1_000_000, count))
+                        "suppressed chatter on keycode %d (Δ%.1f ms, delivered %.0f ms late) — #%d for this key",
+                        Int(keycode), Double(intervalNs) / 1_000_000,
+                        Double(arrivalNs - now) / 1_000_000, count))
                 }
                 return nil
             case .suppressPairedKeyUp:
@@ -107,6 +119,29 @@ final class Debouncer {
             return pass
         }
     }
+
+    /// When the key was actually pressed, in nanoseconds of uptime.
+    ///
+    /// Intervals must be measured between *presses*, not between callback
+    /// invocations. Under load (memory pressure, a slow upstream tap) the
+    /// system holds keystrokes and then delivers the backlog in one burst: on
+    /// arrival time, genuine presses seconds apart look like sub-millisecond
+    /// chatter and get eaten, while jitter stretches real chatter past the
+    /// threshold and lets it through. The HID timestamp is immune to both.
+    ///
+    /// Falls back to arrival time for an event with no usable timestamp.
+    static func keystrokeTimeNs(eventTimestamp: CGEventTimestamp, arrivalNs: UInt64) -> UInt64 {
+        // CGEventTimestamp is in mach absolute-time units (1:1 with ns on Intel).
+        let ns = eventTimestamp &* UInt64(timebase.numer) / UInt64(timebase.denom)
+        guard eventTimestamp > 0, ns <= arrivalNs else { return arrivalNs }
+        return ns
+    }
+
+    private static let timebase: mach_timebase_info_data_t = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return info
+    }()
 
     // MARK: - Logging
 

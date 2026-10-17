@@ -10,6 +10,10 @@ struct ChatterFilter {
     enum Decision: Equatable {
         /// Deliver the event to the system normally.
         case pass
+        /// Deliver this keyDown normally, but note that it repeats a key pressed
+        /// `intervalNs` ago — just over the threshold. Logged as tuning data: a
+        /// cluster of these is chatter slipping through.
+        case passNearMiss(intervalNs: UInt64)
         /// Drop this keyDown: it repeats a key pressed `intervalNs` ago, faster
         /// than any human can — i.e. hardware chatter. `count` is the running
         /// suppression tally for this keycode.
@@ -29,6 +33,9 @@ struct ChatterFilter {
     /// expected keyUp never arrives.
     private let pairWindowNs: UInt64
 
+    /// A passing repeat this close above the threshold is reported as a near miss.
+    private let nearMissWindowNs: UInt64
+
     // MARK: Timing state
 
     /// Time of the last accepted (non-autorepeat) keyDown, per keycode.
@@ -38,11 +45,12 @@ struct ChatterFilter {
     /// Running suppression tally per keycode.
     private var suppressionCounts: [Int64: Int] = [:]
 
-    init(config: Config, pairWindowNs: UInt64 = 200_000_000) {
+    init(config: Config, pairWindowNs: UInt64 = 200_000_000, nearMissWindowNs: UInt64 = 40_000_000) {
         self.thresholdNs = Self.thresholdNs(from: config)
         self.suppressPairedKeyUp = config.suppressPairedKeyUp
         self.excluded = Set(config.excludeKeycodes.map(Int64.init))
         self.pairWindowNs = pairWindowNs
+        self.nearMissWindowNs = nearMissWindowNs
     }
 
     /// Adopt a new config live, keeping accumulated timing state intact.
@@ -57,10 +65,12 @@ struct ChatterFilter {
     }
 
     /// Decide a keyDown. OS autorepeat (a held key) is never chatter and always
-    /// passes; an excluded keycode always passes.
+    /// passes; an excluded keycode always passes. A repeat just over the
+    /// threshold passes too, flagged as a near miss.
     mutating func keyDown(keycode: Int64, isAutorepeat: Bool, nowNs: UInt64) -> Decision {
         guard !isAutorepeat, !excluded.contains(keycode) else { return .pass }
 
+        var decision = Decision.pass
         if let last = lastDownNs[keycode] {
             let interval = nowNs &- last
             if interval < thresholdNs {
@@ -69,10 +79,13 @@ struct ChatterFilter {
                 if suppressPairedKeyUp { pendingKeyUp[keycode] = nowNs }
                 return .suppressChatter(intervalNs: interval, count: count)
             }
+            if interval - thresholdNs < nearMissWindowNs {
+                decision = .passNearMiss(intervalNs: interval)
+            }
         }
         lastDownNs[keycode] = nowNs
         pendingKeyUp[keycode] = nil   // a genuine press supersedes stale pending state
-        return .pass
+        return decision
     }
 
     /// Decide a keyUp. Suppressed only when it pairs with a recently suppressed

@@ -39,6 +39,7 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(config.thresholdMs, 45)
         XCTAssertTrue(config.suppressPairedKeyUp)
         XCTAssertTrue(config.logSuppressions)
+        XCTAssertTrue(config.logNearMisses)
         XCTAssertEqual(config.excludeKeycodes, [])
     }
 
@@ -46,6 +47,10 @@ final class ConfigTests: XCTestCase {
         let config = try decode(#"{"thresholdMs": 30}"#)
         XCTAssertEqual(config.thresholdMs, 30)
         XCTAssertTrue(config.suppressPairedKeyUp)   // defaulted
+    }
+
+    func testNearMissLoggingCanBeDisabled() throws {
+        XCTAssertFalse(try decode(#"{"logNearMisses": false}"#).logNearMisses)
     }
 
     func testExcludeKeycodesDecodes() throws {

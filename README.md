@@ -25,6 +25,7 @@ It is a recognized defect; Apple ran a Keyboard Service Program for these boards
 
 `bbutterfly` installs a session-level **`CGEventTap`** and suppresses a same-key `keyDown` that arrives sooner than a configurable threshold (default **45 ms**) after the previous one. No human re-presses a single key that fast, so genuine typing is untouched.
 
+- Intervals are measured with each event's **hardware timestamp**, not the time the daemon happens to see it, so a system stall that delivers a backlog of keystrokes in one burst neither eats genuine presses nor lets chatter through.
 - **Autorepeat is never suppressed**; a held key's OS-generated repeat is flagged and always passes through.
 - When a chattered `keyDown` is dropped, its paired `keyUp` is dropped too (within a 200 ms window), so nothing is left half-pressed.
 - If macOS ever disables the tap, the daemon **re-enables it immediately**.
@@ -80,9 +81,20 @@ Edit `~/.config/bbutterfly/config.json` and save; changes apply **instantly**.
 | `thresholdMs`         | `45`    | Same-key `keyDown` sooner than this = chatter. Clamped to 0…150. |
 | `suppressPairedKeyUp` | `true`  | Also drop the matching `keyUp` of a suppressed press. |
 | `logSuppressions`     | `true`  | Log each suppression to the log file. |
+| `logNearMisses`       | `true`  | Log each same-key press that passes within 40 ms *above* the threshold: the data for tuning it. |
 | `excludeKeycodes`     | `[]`    | Keycodes to never touch (empty = all keys). |
 
 Keep `thresholdMs` ≤ ~60 ms in practice; higher values risk eating genuine fast double-letters (`ll`, `ss`). Find a key's code with `bbutterfly --watch`.
+
+### Tuning the threshold
+
+Every caught chatter and every near miss is logged with its interval, so the log shows which side of the threshold your chatter actually lands on. After a few days of typing, bucket it:
+
+```sh
+awk '/suppressed chatter|near miss/ && match($0, /[0-9.]+ ms/) { b = int(substr($0, RSTART, RLENGTH - 3) / 5) * 5; if (/near miss/) p[b]++; else s[b]++; seen[b] = 1 } END { for (b in seen) printf "%3d-%3d ms  suppressed %4d  passed %4d\n", b, b + 5, s[b], p[b] }' ~/Library/Logs/bbutterfly.log | sort -n
+```
+
+Chatter forms a cluster; genuine fast double-letters sit well above it (typically 100 ms+). If the cluster runs past the threshold into the `passed` column, which shows up as a steady count just above the threshold that tails off, raise `thresholdMs` to cover it. If the `passed` buckets right above the threshold are empty, the threshold already clears your chatter.
 
 ## Usage
 
@@ -113,6 +125,7 @@ Sources/bbutterfly/
 Tests/bbutterflyTests/
   ChatterFilterTests.swift  debounce-behavior tests
   ConfigTests.swift         decoding + safety-clamp tests
+  KeystrokeTimeTests.swift  hardware-timestamp dating of key events
 com.bbutterfly.plist        LaunchAgent template
 install.sh / uninstall.sh   lifecycle scripts
 .github/workflows/ci.yml    build + test on every push

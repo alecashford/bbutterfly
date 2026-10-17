@@ -2,5 +2,6 @@
   "thresholdMs": 45,
   "suppressPairedKeyUp": true,
   "logSuppressions": true,
+  "logNearMisses": true,
   "excludeKeycodes": []
 }

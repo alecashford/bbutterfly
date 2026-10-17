@@ -41,7 +41,58 @@ final class ChatterFilterTests: XCTestCase {
     func testRepeatOutsideThresholdPasses() {
         var filter = makeFilter(thresholdMs: 45)
         _ = filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 0)
-        XCTAssertEqual(filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 60 * ms), .pass)
+        XCTAssertEqual(filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 100 * ms), .pass)
+    }
+
+    // MARK: near misses
+
+    func testRepeatJustOverThresholdPassesAsNearMiss() {
+        var filter = makeFilter(thresholdMs: 45)
+        _ = filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 0)
+        XCTAssertEqual(
+            filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 60 * ms),
+            .passNearMiss(intervalNs: 60 * ms)
+        )
+    }
+
+    func testNearMissWindowStartsAtThresholdAndSpans40ms() {
+        var filter = makeFilter(thresholdMs: 45)
+        _ = filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 0)
+        // Exactly the threshold is not chatter, so it is the first near miss.
+        XCTAssertEqual(
+            filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 45 * ms),
+            .passNearMiss(intervalNs: 45 * ms)
+        )
+        // 40 ms past the threshold is outside the window.
+        XCTAssertEqual(filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 130 * ms), .pass)
+    }
+
+    func testNearMissIsMeasuredFromTheLastAcceptedPress() {
+        // Chatter that bounces twice: the first bounce is caught, the second
+        // lands past the threshold and slips through — reported as a near miss.
+        var filter = makeFilter(thresholdMs: 45)
+        _ = filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 0)
+        _ = filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 30 * ms)   // suppressed
+        XCTAssertEqual(
+            filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 50 * ms),
+            .passNearMiss(intervalNs: 50 * ms)
+        )
+    }
+
+    func testNearMissBecomesTheNewBaseline() {
+        var filter = makeFilter(thresholdMs: 45)
+        _ = filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 0)
+        _ = filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 60 * ms)   // near miss, accepted
+        XCTAssertEqual(
+            filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 70 * ms),
+            .suppressChatter(intervalNs: 10 * ms, count: 1)
+        )
+    }
+
+    func testAutorepeatIsNeverANearMiss() {
+        var filter = makeFilter(thresholdMs: 45)
+        _ = filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 0)
+        XCTAssertEqual(filter.keyDown(keycode: 0, isAutorepeat: true, nowNs: 60 * ms), .pass)
     }
 
     func testAutorepeatIsNeverSuppressed() {
@@ -135,6 +186,9 @@ final class ChatterFilterTests: XCTestCase {
         _ = filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 0)
         // Tighten the threshold; a 30 ms repeat is now outside it and passes.
         filter.apply(config: Config(thresholdMs: 20))
-        XCTAssertEqual(filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 30 * ms), .pass)
+        XCTAssertEqual(
+            filter.keyDown(keycode: 0, isAutorepeat: false, nowNs: 30 * ms),
+            .passNearMiss(intervalNs: 30 * ms)
+        )
     }
 }
